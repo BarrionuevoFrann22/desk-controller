@@ -1,8 +1,55 @@
+mod config;
+
+use config::{load_config, resolve_config_path, save_config_atomic, AppConfig, ConfigState};
+use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
 };
+
+#[tauri::command]
+fn get_config(state: State<'_, ConfigState>) -> Result<AppConfig, String> {
+    let guard = state
+        .0
+        .lock()
+        .map_err(|_| "Error interno al leer la configuración".to_string())?;
+    Ok(guard.clone())
+}
+
+#[tauri::command]
+fn save_config(
+    app: AppHandle,
+    state: State<'_, ConfigState>,
+    mut config: AppConfig,
+) -> Result<AppConfig, String> {
+    config.sanitize();
+    save_config_atomic(&app, &config)?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "Error interno al actualizar la configuración".to_string())?;
+    *guard = config.clone();
+    Ok(config)
+}
+
+#[tauri::command]
+fn reset_config(app: AppHandle, state: State<'_, ConfigState>) -> Result<AppConfig, String> {
+    let default_cfg = AppConfig::default();
+    save_config_atomic(&app, &default_cfg)?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "Error interno al restablecer la configuración".to_string())?;
+    *guard = default_cfg.clone();
+    Ok(default_cfg)
+}
+
+#[tauri::command]
+fn get_config_path(app: AppHandle) -> Result<String, String> {
+    let path = resolve_config_path(&app)?;
+    Ok(path.to_string_lossy().to_string())
+}
 
 fn show_or_recreate_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -25,7 +72,16 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_or_recreate_main_window(app);
         }))
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_config,
+            reset_config,
+            get_config_path
+        ])
         .setup(|app| {
+            let initial_config = load_config(app.handle());
+            app.manage(ConfigState(Mutex::new(initial_config)));
+
             let open_item =
                 MenuItem::with_id(app, "open", "Abrir Desk Controller", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
