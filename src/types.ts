@@ -1,5 +1,21 @@
 export type SelectedControl = "switch1" | "switch2" | "encoder" | "led";
 
+export type OsdPosition =
+  | "top-left"
+  | "top-center"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-center"
+  | "bottom-right";
+
+export interface OsdConfig {
+  enabled: boolean;
+  position: OsdPosition;
+  colorHex: string;
+  showBackground: boolean;
+  durationMs: number;
+}
+
 export interface SwitchConfig {
   label: string;
   onAction: string;
@@ -10,6 +26,7 @@ export interface EncoderConfig {
   label: string;
   rotateAction: string;
   clickAction: string;
+  step: number;
 }
 
 export interface LedConfig {
@@ -24,6 +41,8 @@ export interface AppConfig {
   switch2: SwitchConfig;
   encoder: EncoderConfig;
   led: LedConfig;
+  osd: OsdConfig;
+  closeToTray: boolean;
   serialPort: string | null;
   simulatorEnabled: boolean;
 }
@@ -73,6 +92,26 @@ export const LED_PRESETS = [
   "#ef4444",
   "#a78bfa",
 ];
+
+export const OSD_COLOR_PRESETS = [
+  "#f97316",
+  "#ededef",
+  "#22c55e",
+  "#38bdf8",
+  "#ef4444",
+  "#a78bfa",
+];
+
+export const OSD_POSITIONS: { id: OsdPosition; label: string }[] = [
+  { id: "top-left", label: "Arriba izq." },
+  { id: "top-center", label: "Arriba centro" },
+  { id: "top-right", label: "Arriba der." },
+  { id: "bottom-left", label: "Abajo izq." },
+  { id: "bottom-center", label: "Abajo centro" },
+  { id: "bottom-right", label: "Abajo der." },
+];
+
+export const ENCODER_STEPS = [2, 5, 10] as const;
 
 const ALL_ACTIONS = [
   ...SWITCH_ACTIONS,

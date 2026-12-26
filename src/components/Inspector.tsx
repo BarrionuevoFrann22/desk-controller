@@ -1,4 +1,4 @@
-import { type ComponentType, useEffect, useState } from "react";
+import { type ComponentType, useState } from "react";
 import {
   Activity,
   Ban,
@@ -11,7 +11,6 @@ import {
   MicOff,
   Play,
   Power,
-  RotateCcw,
   RotateCw,
   SkipForward,
   Sliders,
@@ -36,7 +35,6 @@ interface InspectorProps {
   selected: SelectedControl;
   onSelect: (control: SelectedControl) => void;
   onUpdate: (updater: (prev: AppConfig) => AppConfig, immediate: boolean) => void;
-  onReset: () => void;
   sw1On: boolean;
   sw2On: boolean;
   volume: number;
@@ -76,21 +74,13 @@ export function Inspector({
   selected,
   onSelect,
   onUpdate,
-  onReset,
   sw1On,
   sw2On,
   volume,
   playing,
   onSimulate,
 }: InspectorProps) {
-  const [confirmReset, setConfirmReset] = useState(false);
   const [switchPos, setSwitchPos] = useState<"on" | "off">("on");
-
-  useEffect(() => {
-    if (!confirmReset) return;
-    const timer = window.setTimeout(() => setConfirmReset(false), 3000);
-    return () => window.clearTimeout(timer);
-  }, [confirmReset]);
 
   const inputClass =
     "w-full rounded-lg bg-black/35 border border-white/12 focus:border-[var(--accent-bright)] focus:ring-2 focus:ring-[#f97316]/25 px-2.5 py-1.5 text-xs font-medium text-white placeholder:text-slate-500 focus:outline-none transition-all";
@@ -206,11 +196,10 @@ export function Inspector({
         </div>
       </div>
 
-      {/* Cuerpo plano sin tarjetas anidadas, solo divisores de 1px */}
+      {/* Cuerpo plano sin tarjetas anidadas */}
       <div className="flex-1 overflow-y-auto inspector-scroll divide-y divide-white/10">
         {activeSwitch && (
           <>
-            {/* Encabezado + prueba */}
             <div className="px-3.5 py-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -244,7 +233,6 @@ export function Inspector({
               </button>
             </div>
 
-            {/* Etiqueta */}
             <div className="px-3.5 py-3 space-y-1.5">
               <span className="block text-[9.5px] font-semibold uppercase tracking-wider font-mono-tech text-slate-400">
                 Nombre del módulo
@@ -268,7 +256,6 @@ export function Inspector({
               />
             </div>
 
-            {/* Posición y lista de acciones */}
             <div className="px-3.5 py-3 space-y-2.5">
               <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-black/35 border border-white/10">
                 <button
@@ -338,7 +325,6 @@ export function Inspector({
           </>
         )}
 
-        {/* PERILLA: Al girar + Al presionar visibles juntas */}
         {selected === "encoder" && (
           <>
             <div className="px-3.5 py-3">
@@ -347,11 +333,11 @@ export function Inspector({
                   ENC-01
                 </span>
                 <span className="font-mono-tech text-[9px] font-semibold px-1.5 py-0.5 rounded bg-white/10 border border-white/15 text-slate-100">
-                  {volume}% · {playing ? "PLAY" : "PAUSA"}
+                  {volume}% · ±{config.encoder.step}%
                 </span>
               </div>
               <p className="font-mono-tech text-[9.5px] text-slate-400 mt-0.5">
-                Centro · Rango 0–100% + Pulsador
+                Centro · Rango 0–100% + Pulsador ({playing ? "PLAY" : "PAUSA"})
               </p>
             </div>
 
@@ -444,7 +430,6 @@ export function Inspector({
           </>
         )}
 
-        {/* LED RGB: todo integrado sin cajas anidadas */}
         {selected === "led" && (
           <>
             <div className="px-3.5 py-3 space-y-2.5">
@@ -457,7 +442,6 @@ export function Inspector({
                 </span>
               </div>
 
-              {/* Barra integrada de estado actual del LED */}
               <div className="relative h-11 rounded-xl border border-white/12 bg-black/40 overflow-hidden flex items-center justify-between px-3">
                 {config.led.mode !== "off" && config.led.brightness > 0 && (
                   <div
@@ -499,7 +483,6 @@ export function Inspector({
               </div>
             </div>
 
-            {/* Modo */}
             <div className="px-3.5 py-3 space-y-2">
               <span className="block text-[9.5px] font-semibold uppercase tracking-wider font-mono-tech text-slate-400">
                 Modo de operación
@@ -551,7 +534,6 @@ export function Inspector({
               )}
             </div>
 
-            {/* Paleta directa sobre grafito (el blanco se ve nítido) */}
             <div className="px-3.5 py-3 space-y-2">
               <span className="block text-[9.5px] font-semibold uppercase tracking-wider font-mono-tech text-slate-400">
                 Color base
@@ -599,7 +581,6 @@ export function Inspector({
               </div>
             </div>
 
-            {/* Brillo con barra progresiva */}
             <div className="px-3.5 py-3 space-y-2.5">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[9.5px] font-semibold uppercase tracking-wider font-mono-tech text-slate-400">
@@ -655,31 +636,6 @@ export function Inspector({
             </div>
           </>
         )}
-      </div>
-
-      {/* Pie discreto */}
-      <div className="p-2.5 border-t border-white/10">
-        <button
-          type="button"
-          onClick={() => {
-            if (confirmReset) {
-              setConfirmReset(false);
-              onReset();
-            } else {
-              setConfirmReset(true);
-            }
-          }}
-          className={`w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10.5px] font-semibold border transition-colors cursor-pointer ${
-            confirmReset
-              ? "bg-red-600 border-red-500 text-white"
-              : "bg-white/[0.04] hover:bg-white/[0.09] border-white/12 text-slate-300 hover:text-white"
-          }`}
-        >
-          <RotateCcw className="w-3 h-3" />
-          {confirmReset
-            ? "Clic de nuevo para confirmar"
-            : "Restablecer valores de fábrica"}
-        </button>
       </div>
     </aside>
   );

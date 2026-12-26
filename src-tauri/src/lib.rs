@@ -1,12 +1,14 @@
 mod config;
+mod osd;
 
 use config::{load_config, resolve_config_path, save_config_atomic, AppConfig, ConfigState};
+use osd::{ensure_osd_window, show_osd_message, OsdState};
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,6 +63,29 @@ fn get_config_path(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn open_config_dir(app: AppHandle) -> Result<(), String> {
+    let path = resolve_config_path(&app)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| "No se pudo resolver la carpeta de configuración".to_string())?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("No se pudo acceder a la carpeta: {e}"))?;
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el Explorador de archivos: {e}"))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    let _ = dir;
+
+    Ok(())
+}
+
+#[tauri::command]
 fn simulate_hardware_event(
     app: AppHandle,
     control: String,
@@ -74,6 +99,26 @@ fn simulate_hardware_event(
     };
     app.emit("hardware-event", payload)
         .map_err(|e| format!("Error al emitir evento simulado: {e}"))
+}
+
+#[tauri::command]
+fn show_osd(
+    app: AppHandle,
+    config_state: State<'_, ConfigState>,
+    osd_state: State<'_, OsdState>,
+    title: String,
+    subtitle: Option<String>,
+    progress: Option<u8>,
+) -> Result<(), String> {
+    let osd_cfg = {
+        let guard = config_state
+            .0
+            .lock()
+            .map_err(|_| "Error interno al leer la configuración OSD".to_string())?;
+        guard.osd.clone()
+    };
+
+    show_osd_message(&app, &osd_cfg, &osd_state, title, subtitle, progress)
 }
 
 fn show_or_recreate_main_window(app: &AppHandle) {
@@ -102,11 +147,31 @@ pub fn run() {
             save_config,
             reset_config,
             get_config_path,
-            simulate_hardware_event
+            open_config_dir,
+            simulate_hardware_event,
+            show_osd
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { .. } = event {
+                    let close_to_tray = window
+                        .state::<ConfigState>()
+                        .0
+                        .lock()
+                        .map(|cfg| cfg.close_to_tray)
+                        .unwrap_or(true);
+                    if !close_to_tray {
+                        window.app_handle().exit(0);
+                    }
+                }
+            }
+        })
         .setup(|app| {
             let initial_config = load_config(app.handle());
             app.manage(ConfigState(Mutex::new(initial_config)));
+            app.manage(OsdState::default());
+
+            let _ = ensure_osd_window(app.handle());
 
             let open_item =
                 MenuItem::with_id(app, "open", "Abrir Desk Controller", true, None::<&str>)?;

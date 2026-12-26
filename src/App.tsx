@@ -6,16 +6,19 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Settings,
   Terminal,
   Trash2,
 } from "lucide-react";
 import "./App.css";
 import { DeviceCanvas } from "./components/DeviceCanvas";
 import { Inspector } from "./components/Inspector";
+import { SettingsModal } from "./components/SettingsModal";
 import {
   AppConfig,
   EventLogEntry,
   getActionLabel,
+  getActionShort,
   HardwareEvent,
   SelectedControl,
 } from "./types";
@@ -38,6 +41,7 @@ export default function App() {
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [sw1On, setSw1On] = useState(true);
   const [sw2On, setSw2On] = useState(true);
@@ -48,6 +52,7 @@ export default function App() {
   const configRef = useRef<AppConfig | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const logIdRef = useRef(1);
+  const volumeRef = useRef(65);
 
   useEffect(() => {
     configRef.current = config;
@@ -77,14 +82,21 @@ export default function App() {
     };
   }, []);
 
-  // Atajos sincronizados: 1=Izq, 2=Centro, 3=Der, 4=LED, Ctrl+J=Eventos
+  // Atajos: 1-4 módulos, Ctrl+J eventos, Esc cerrar configuración
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setDrawerOpen((prev) => !prev);
         return;
       }
+
+      if (settingsOpen) return;
 
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
@@ -97,7 +109,7 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [settingsOpen]);
 
   useEffect(() => {
     let active = true;
@@ -109,34 +121,63 @@ export default function App() {
       const { control, raw, value } = event.payload;
 
       let resolvedAction = raw;
+      let osdTitle: string | null = null;
+      let osdSubtitle: string | null = null;
+      let osdProgress: number | null = null;
 
       if (control === "switch1") {
         const isOn = value === 1;
         setSw1On(isOn);
         if (cfg) {
-          resolvedAction = getActionLabel(
-            isOn ? cfg.switch1.onAction : cfg.switch1.offAction
-          );
+          const actionId = isOn ? cfg.switch1.onAction : cfg.switch1.offAction;
+          resolvedAction = getActionLabel(actionId);
+          if (actionId !== "none") {
+            osdTitle = getActionShort(actionId);
+          }
         }
       } else if (control === "switch2") {
         const isOn = value === 1;
         setSw2On(isOn);
         if (cfg) {
-          resolvedAction = getActionLabel(
-            isOn ? cfg.switch2.onAction : cfg.switch2.offAction
-          );
+          const actionId = isOn ? cfg.switch2.onAction : cfg.switch2.offAction;
+          resolvedAction = getActionLabel(actionId);
+          if (actionId !== "none") {
+            osdTitle = getActionShort(actionId);
+          }
         }
       } else if (control === "encoder_rotate") {
-        setVolume((prev) => Math.max(0, Math.min(100, prev + value * 5)));
+        const step = cfg?.encoder.step ?? 5;
+        const nextVol = Math.max(
+          0,
+          Math.min(100, volumeRef.current + value * step)
+        );
+        volumeRef.current = nextVol;
+        setVolume(nextVol);
         if (cfg) {
-          const dir = value > 0 ? "+5%" : "-5%";
+          const dir = value > 0 ? `+${step}%` : `-${step}%`;
           resolvedAction = `${getActionLabel(cfg.encoder.rotateAction)} (${dir})`;
+          if (cfg.encoder.rotateAction !== "none") {
+            osdTitle = getActionShort(cfg.encoder.rotateAction);
+            osdSubtitle = `${nextVol}%`;
+            osdProgress = nextVol;
+          }
         }
       } else if (control === "encoder_click") {
         setPlaying((prev) => !prev);
         if (cfg) {
           resolvedAction = getActionLabel(cfg.encoder.clickAction);
+          if (cfg.encoder.clickAction !== "none") {
+            osdTitle = getActionShort(cfg.encoder.clickAction);
+          }
         }
+      }
+
+      if (osdTitle) {
+        void invoke("show_osd", {
+          title: osdTitle,
+          subtitle: osdSubtitle,
+          progress: osdProgress,
+        });
       }
 
       const entry: EventLogEntry = {
@@ -215,6 +256,38 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenConfigDir = useCallback(async () => {
+    try {
+      await invoke("open_config_dir");
+    } catch (err) {
+      setSaveState("error");
+      setErrorMsg(String(err));
+    }
+  }, []);
+
+  const handleTestOsd = useCallback(
+    async (withProgress: boolean) => {
+      const cfg = configRef.current;
+      if (!cfg) return;
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      await persistConfig(cfg);
+      try {
+        await invoke("show_osd", {
+          title: withProgress ? "VOL MASTER" : "MIC MUTE",
+          subtitle: withProgress ? `${volumeRef.current}%` : null,
+          progress: withProgress ? volumeRef.current : null,
+        });
+      } catch (err) {
+        setSaveState("error");
+        setErrorMsg(String(err));
+      }
+    },
+    [persistConfig]
+  );
+
   const fireSimulated = useCallback(
     async (control: string, raw: string, value: number) => {
       if (!configRef.current?.simulatorEnabled) return;
@@ -247,7 +320,7 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col canvas-workbench text-[var(--text-primary)] relative overflow-hidden">
-      {/* CAPA DE FONDO COMPLETA: ondas, estelas luminosas y halos sin cortes */}
+      {/* CAPA DE FONDO COMPLETA: ondas, estelas luminosas y halos */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
           className="absolute -top-24 -left-20 w-[420px] h-[420px] rounded-full blur-3xl opacity-45 ambient-orb"
@@ -373,7 +446,7 @@ export default function App() {
         />
       </div>
 
-      {/* CABECERA SUPERIOR EN GRAFITO OSCURO (a juego con el Inspector) */}
+      {/* CABECERA SUPERIOR EN GRAFITO OSCURO */}
       <header className="h-9 shrink-0 px-4 border-b border-white/10 bg-[#1c212c]/95 backdrop-blur-md flex items-center justify-between relative z-10 text-slate-100">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-[#f97316] shadow-[0_0_8px_rgba(249,115,22,0.7)]" />
@@ -381,13 +454,23 @@ export default function App() {
             Desk Controller
           </h1>
           <span className="font-mono-tech text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-white/10 border border-white/12 text-slate-300">
-            DESK-01 · v0.1
+            DESK-01 · v0.2
           </span>
         </div>
 
-        <span className="font-mono-tech text-[10px] text-slate-400">
-          Teclas 1–4 para navegar · Rueda sobre la perilla
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="font-mono-tech text-[10px] text-slate-400 hidden sm:inline">
+            Teclas 1–4 · Rueda sobre la perilla
+          </span>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/12 text-[10.5px] font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+          >
+            <Settings className="w-3 h-3 text-[#fb923c]" />
+            Configuración
+          </button>
+        </div>
       </header>
 
       {/* ZONA PRINCIPAL: Carcasa + Panel flotante derecho */}
@@ -409,7 +492,6 @@ export default function App() {
           selected={selected}
           onSelect={setSelected}
           onUpdate={handleUpdate}
-          onReset={handleReset}
           sw1On={sw1On}
           sw2On={sw2On}
           volume={volume}
@@ -418,7 +500,7 @@ export default function App() {
         />
       </div>
 
-      {/* CAJÓN PLEGABLE DE EVENTOS (Ctrl+J) EN GRAFITO OSCURO */}
+      {/* CAJÓN PLEGABLE DE EVENTOS (Ctrl+J) */}
       {drawerOpen && (
         <section className="h-32 shrink-0 border-t border-white/10 bg-[#171b24]/95 backdrop-blur-md flex flex-col relative z-20 text-slate-100">
           <div className="h-7 px-4 border-b border-white/10 flex items-center justify-between">
@@ -543,6 +625,19 @@ export default function App() {
           </button>
         </div>
       </footer>
+
+      {/* MODAL DE CONFIGURACIÓN */}
+      {settingsOpen && (
+        <SettingsModal
+          config={config}
+          configPath={configPath}
+          onClose={() => setSettingsOpen(false)}
+          onUpdate={handleUpdate}
+          onReset={handleReset}
+          onOpenConfigDir={handleOpenConfigDir}
+          onTestOsd={handleTestOsd}
+        />
+      )}
     </div>
   );
 }

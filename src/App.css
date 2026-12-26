@@ -256,3 +256,10 @@ input[type="range"].native-slider::-webkit-slider-thumb:hover {
 .inspector-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
+/* Transparencia real para la ventana flotante OSD */
+html.osd-mode,
+html.osd-mode body,
+html.osd-mode #root {
+  background: transparent !important;
+  background-color: transparent !important;
+}
