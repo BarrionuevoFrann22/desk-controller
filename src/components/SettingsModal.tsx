@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Info,
   Monitor,
+  Palette,
   RotateCcw,
   Sliders,
   X,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   AppConfig,
+  BACKGROUND_PRESETS,
   ENCODER_STEPS,
   OSD_COLOR_PRESETS,
   OSD_POSITIONS,
@@ -27,10 +29,11 @@ interface SettingsModalProps {
   onTestOsd: (withProgress: boolean) => void;
 }
 
-type SettingsTab = "osd" | "hardware" | "system" | "about";
+type SettingsTab = "osd" | "background" | "hardware" | "system" | "about";
 
 const NAV_ITEMS: { id: SettingsTab; label: string; icon: typeof Bell }[] = [
   { id: "osd", label: "Notificación OSD", icon: Bell },
+  { id: "background", label: "Estilo y fondo", icon: Palette },
   { id: "hardware", label: "Hardware", icon: Cpu },
   { id: "system", label: "Sistema", icon: Monitor },
   { id: "about", label: "Acerca de", icon: Info },
@@ -43,6 +46,8 @@ const DURATION_PRESETS = [
   { ms: 3500, label: "3.5s" },
 ];
 
+const INTENSITY_PRESETS = [35, 70, 100];
+
 export function SettingsModal({
   config,
   configPath,
@@ -52,7 +57,7 @@ export function SettingsModal({
   onOpenConfigDir,
   onTestOsd,
 }: SettingsModalProps) {
-  const [tab, setTab] = useState<SettingsTab>("osd");
+  const [tab, setTab] = useState<SettingsTab>("background");
   const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
@@ -62,6 +67,7 @@ export function SettingsModal({
   }, [confirmReset]);
 
   const durationPct = Math.round(((config.osd.durationMs - 600) / 3400) * 100);
+  const bgIntensity = config.background.intensity;
 
   return (
     <div
@@ -70,9 +76,8 @@ export function SettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[650px] h-[460px] rounded-2xl inspector-dark text-slate-100 flex flex-col overflow-hidden"
+        className="w-full max-w-[650px] h-[470px] rounded-2xl inspector-dark text-slate-100 flex flex-col overflow-hidden"
       >
-        {/* Barra superior del modal */}
         <div className="h-11 shrink-0 px-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sliders className="w-3.5 h-3.5 text-[#fb923c]" />
@@ -80,7 +85,7 @@ export function SettingsModal({
               Configuración
             </span>
             <span className="font-mono-tech text-[9.5px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
-              v0.2
+              v0.3
             </span>
           </div>
 
@@ -94,9 +99,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Cuerpo dividido en navegación lateral + contenido */}
         <div className="flex-1 min-h-0 flex">
-          {/* Navegación izquierda */}
           <nav className="w-[172px] shrink-0 p-2.5 border-r border-white/10 bg-black/20 space-y-1">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -123,7 +126,6 @@ export function SettingsModal({
             })}
           </nav>
 
-          {/* Contenido de la pestaña activa */}
           <div className="flex-1 overflow-y-auto inspector-scroll p-4 space-y-4">
             {/* 1. NOTIFICACIÓN OSD */}
             {tab === "osd" && (
@@ -161,7 +163,6 @@ export function SettingsModal({
                   </button>
                 </div>
 
-                {/* Posición visual en pantalla (mini monitor 3x2) */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -212,7 +213,6 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Estilo: con fondo vs solo texto */}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <span className="block font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -262,7 +262,6 @@ export function SettingsModal({
                     </div>
                   </div>
 
-                  {/* Color */}
                   <div className="space-y-1.5">
                     <span className="block font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Color de acento
@@ -313,7 +312,6 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Duración */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -372,7 +370,6 @@ export function SettingsModal({
                   />
                 </div>
 
-                {/* Botones de prueba en vivo */}
                 <div className="pt-2 border-t border-white/10 flex items-center gap-2">
                   <button
                     type="button"
@@ -396,7 +393,162 @@ export function SettingsModal({
               </>
             )}
 
-            {/* 2. HARDWARE Y CONEXIÓN */}
+            {/* 2. ESTILO Y FONDO (4 PRESETS MODERNOS) */}
+            {tab === "background" && (
+              <>
+                <div className="space-y-2 pb-3 border-b border-white/10">
+                  <span className="block font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Elegí un estilo minimalista
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {BACKGROUND_PRESETS.map((item) => {
+                      const active = config.background.preset === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdate(
+                              (prev) => ({
+                                ...prev,
+                                background: {
+                                  ...prev.background,
+                                  preset: item.id,
+                                },
+                              }),
+                              true
+                            )
+                          }
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                            active
+                              ? "bg-[#f97316]/16 border-[#f97316]/65 text-white"
+                              : "bg-white/[0.03] border-white/10 text-slate-300 hover:bg-white/[0.07]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-5 h-5 rounded-md border border-white/25 shrink-0"
+                                style={{ background: item.swatch }}
+                              />
+                              <span className="text-[11.5px] font-semibold truncate">
+                                {item.label}
+                              </span>
+                            </div>
+                            <span className="font-mono-tech text-[8.5px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300 shrink-0">
+                              {item.tag}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 leading-snug">
+                            {item.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+                  <div>
+                    <p className="text-xs font-semibold text-white">
+                      Movimiento sutil y reacción a controles
+                    </p>
+                    <p className="text-[10.5px] text-slate-400 mt-0.5">
+                      Anima el fondo a 30 FPS y genera un pulso discreto al usar palancas o perilla. Desactivado usa 0% CPU.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdate(
+                        (prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            animated: !prev.background.animated,
+                          },
+                        }),
+                        true
+                      )
+                    }
+                    className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                      config.background.animated
+                        ? "bg-[#f97316]"
+                        : "bg-white/15"
+                    }`}
+                  >
+                    <span
+                      className={`block w-4.5 h-4.5 rounded-full bg-white shadow transition-transform ${
+                        config.background.animated
+                          ? "translate-x-4.5"
+                          : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Presencia del fondo
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {INTENSITY_PRESETS.map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() =>
+                            onUpdate(
+                              (prev) => ({
+                                ...prev,
+                                background: {
+                                  ...prev.background,
+                                  intensity: pct,
+                                },
+                              }),
+                              true
+                            )
+                          }
+                          className={`font-mono-tech text-[9.5px] font-semibold px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
+                            bgIntensity === pct
+                              ? "border-[#f97316]/65 bg-[#f97316]/18 text-[#fb923c]"
+                              : "border-white/10 bg-white/[0.04] text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={bgIntensity}
+                    onChange={(e) =>
+                      onUpdate(
+                        (prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            intensity: Number(e.target.value),
+                          },
+                        }),
+                        false
+                      )
+                    }
+                    className="native-slider"
+                    style={{
+                      background: `linear-gradient(to right, var(--accent-bright) 0%, var(--accent-bright) ${bgIntensity}%, #2f3747 ${bgIntensity}%, #2f3747 100%)`,
+                    }}
+                  />
+                </div>
+              </>
+            )}
+
+            {/* 3. HARDWARE */}
             {tab === "hardware" && (
               <>
                 <div className="space-y-2 pb-4 border-b border-white/10">
@@ -469,7 +621,7 @@ export function SettingsModal({
               </>
             )}
 
-            {/* 3. SISTEMA */}
+            {/* 4. SISTEMA */}
             {tab === "system" && (
               <>
                 <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/10">
@@ -512,7 +664,7 @@ export function SettingsModal({
                         Iniciar automáticamente con Windows
                       </p>
                       <span className="font-mono-tech text-[9px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
-                        v0.3
+                        v0.4
                       </span>
                     </div>
                     <p className="text-[10.5px] text-slate-400 mt-0.5">
@@ -527,7 +679,7 @@ export function SettingsModal({
               </>
             )}
 
-            {/* 4. ACERCA DE Y ARCHIVO LOCAL */}
+            {/* 5. ACERCA DE */}
             {tab === "about" && (
               <>
                 <div className="rounded-xl bg-black/30 border border-white/10 p-3.5 space-y-1">
@@ -536,7 +688,7 @@ export function SettingsModal({
                       Desk Controller
                     </p>
                     <span className="font-mono-tech text-[10px] font-semibold px-2 py-0.5 rounded bg-[#f97316]/18 border border-[#f97316]/45 text-[#fb923c]">
-                      v0.2.0
+                      v0.3.0
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400">

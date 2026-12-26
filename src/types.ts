@@ -16,10 +16,24 @@ export interface OsdConfig {
   durationMs: number;
 }
 
+export type BackgroundPreset =
+  | "studio-light"
+  | "dot-matrix"
+  | "pcb-traces"
+  | "ambient-mesh";
+
+export interface BackgroundConfig {
+  preset: BackgroundPreset;
+  animated: boolean;
+  intensity: number;
+}
+
 export interface SwitchConfig {
   label: string;
   onAction: string;
   offAction: string;
+  onDeviceId: string | null;
+  offDeviceId: string | null;
 }
 
 export interface EncoderConfig {
@@ -42,15 +56,37 @@ export interface AppConfig {
   encoder: EncoderConfig;
   led: LedConfig;
   osd: OsdConfig;
+  background: BackgroundConfig;
+  outputAliases: Record<string, string>;
+  cycleOutputs: string[];
   closeToTray: boolean;
   serialPort: string | null;
   simulatorEnabled: boolean;
+}
+
+export interface AudioState {
+  masterVolume: number;
+  masterMuted: boolean;
+  micVolume: number;
+  micMuted: boolean;
+  defaultOutputId: string | null;
+}
+
+export interface AudioOutputDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
 }
 
 export interface HardwareEvent {
   control: string;
   raw: string;
   value: number;
+  actionLabel: string;
+  volume: number | null;
+  micMuted: boolean | null;
+  masterMuted: boolean | null;
+  defaultOutputId: string | null;
 }
 
 export interface EventLogEntry {
@@ -60,13 +96,51 @@ export interface EventLogEntry {
   action: string;
 }
 
+export const BACKGROUND_PRESETS: {
+  id: BackgroundPreset;
+  label: string;
+  tag: string;
+  desc: string;
+  swatch: string;
+}[] = [
+  {
+    id: "studio-light",
+    label: "Aluminio Técnico",
+    tag: "Claro",
+    desc: "Grilla milimetrada, marcas + y barrido de luz limpio.",
+    swatch: "linear-gradient(135deg, #F3F5F8 0%, #E1E5EC 60%, #CFD6E0 100%)",
+  },
+  {
+    id: "dot-matrix",
+    label: "Matriz Dinámica",
+    tag: "Oscuro",
+    desc: "Puntos de precisión con onda suave y pulso al interactuar.",
+    swatch: "linear-gradient(135deg, #10141C 0%, #171D29 65%, #2B2118 100%)",
+  },
+  {
+    id: "pcb-traces",
+    label: "Circuito ESP32",
+    tag: "Oscuro",
+    desc: "Trazas minimalistas a 45° con pulsos de señal discretos.",
+    swatch: "linear-gradient(135deg, #0B0E14 0%, #151C28 65%, #2A1D14 100%)",
+  },
+  {
+    id: "ambient-mesh",
+    label: "Aurora Minimal",
+    tag: "Oscuro",
+    desc: "Halos suaves en grafito y acero con respiración lenta.",
+    swatch: "linear-gradient(135deg, #0E1117 0%, #1B2433 60%, #261C15 100%)",
+  },
+];
+
 export const SWITCH_ACTIONS = [
-  { value: "mic_unmute", label: "Activar micrófono", short: "MIC ON" },
-  { value: "mic_mute", label: "Silenciar micrófono", short: "MIC MUTE" },
-  { value: "audio_headphones", label: "Salida: Auriculares", short: "AURIS" },
-  { value: "audio_speakers", label: "Salida: Parlantes", short: "PARLANTES" },
-  { value: "discord_deafen", label: "Discord: Ensordecer", short: "DEAFEN" },
-  { value: "discord_undeafen", label: "Discord: Quitar ensordecer", short: "UNDEAFEN" },
+  { value: "mic_unmute", label: "Micrófono Windows: Activar", short: "MIC ON" },
+  { value: "mic_mute", label: "Micrófono Windows: Silenciar", short: "MIC MUTE" },
+  { value: "discord_unmute", label: "Discord: Activar micrófono", short: "DC MIC ON" },
+  { value: "discord_mute", label: "Discord: Silenciar micrófono", short: "DC MUTE" },
+  { value: "discord_deafen", label: "Discord: Ensordecer", short: "DC DEAFEN" },
+  { value: "discord_undeafen", label: "Discord: Quitar ensordecer", short: "DC UNDEAF" },
+  { value: "audio_output", label: "Cambiar salida de audio", short: "SALIDA" },
   { value: "none", label: "Sin acción", short: "—" },
 ] as const;
 
@@ -80,6 +154,9 @@ export const ENCODER_ROTATE_ACTIONS = [
 export const ENCODER_CLICK_ACTIONS = [
   { value: "media_play_pause", label: "Reproducir / Pausar", short: "PLAY/PAUSE" },
   { value: "master_mute_toggle", label: "Silenciar volumen general", short: "MUTE" },
+  { value: "audio_output_cycle", label: "Siguiente salida de audio", short: "SIG. SALIDA" },
+  { value: "discord_mute_toggle", label: "Discord: Alternar micrófono", short: "DC MIC" },
+  { value: "discord_deafen_toggle", label: "Discord: Alternar ensordecer", short: "DC DEAFEN" },
   { value: "media_next", label: "Siguiente pista", short: "SIGUIENTE" },
   { value: "none", label: "Sin acción", short: "—" },
 ] as const;
@@ -125,4 +202,41 @@ export function getActionLabel(actionId: string): string {
 
 export function getActionShort(actionId: string): string {
   return ALL_ACTIONS.find((item) => item.value === actionId)?.short ?? actionId;
+}
+
+export function getAutoShortDeviceName(name: string): string {
+  const trimmed = name.trim();
+  const open = trimmed.indexOf("(");
+  const close = trimmed.lastIndexOf(")");
+  if (open !== -1 && close > open + 1) {
+    const prefix = trimmed.slice(0, open).trim();
+    const inside = trimmed.slice(open + 1, close).trim();
+    const generic = new Set([
+      "altavoces",
+      "speakers",
+      "auriculares",
+      "headphones",
+      "headset",
+      "headset earphone",
+    ]);
+    const candidate =
+      generic.has(prefix.toLowerCase()) && inside
+        ? inside
+        : prefix || trimmed;
+    return candidate.slice(0, 14).toUpperCase();
+  }
+  return trimmed.slice(0, 14).toUpperCase();
+}
+
+export function getDeviceDisplayShort(
+  deviceId: string | null | undefined,
+  devices: AudioOutputDevice[],
+  aliases: Record<string, string>
+): string {
+  if (!deviceId) return "SIN ASIGNAR";
+  const alias = aliases[deviceId]?.trim();
+  if (alias) return alias.toUpperCase();
+  const found = devices.find((d) => d.id === deviceId);
+  if (found) return getAutoShortDeviceName(found.name);
+  return "DESCONECTADO";
 }

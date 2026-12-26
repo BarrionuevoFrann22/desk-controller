@@ -14,10 +14,12 @@ import "./App.css";
 import { DeviceCanvas } from "./components/DeviceCanvas";
 import { Inspector } from "./components/Inspector";
 import { SettingsModal } from "./components/SettingsModal";
+import { TechBackground } from "./components/TechBackground";
 import {
   AppConfig,
+  AudioOutputDevice,
+  AudioState,
   EventLogEntry,
-  getActionLabel,
   getActionShort,
   HardwareEvent,
   SelectedControl,
@@ -47,6 +49,8 @@ export default function App() {
   const [sw2On, setSw2On] = useState(true);
   const [volume, setVolume] = useState(65);
   const [playing, setPlaying] = useState(true);
+  const [outputDevices, setOutputDevices] = useState<AudioOutputDevice[]>([]);
+  const [activeOutputId, setActiveOutputId] = useState<string | null>(null);
   const [logs, setLogs] = useState<EventLogEntry[]>([]);
 
   const configRef = useRef<AppConfig | null>(null);
@@ -58,6 +62,103 @@ export default function App() {
     configRef.current = config;
   }, [config]);
 
+  const refreshOutputDevices = useCallback(async () => {
+    try {
+      const list = await invoke<AudioOutputDevice[]>("list_output_devices");
+      setOutputDevices(list);
+      const currentDefault = list.find((d) => d.isDefault);
+      if (currentDefault) {
+        setActiveOutputId(currentDefault.id);
+      }
+    } catch {
+      // Mantiene la lista previa si Windows no devolvió dispositivos
+    }
+  }, []);
+
+  const applyAudioState = useCallback(
+    (state: AudioState, cfg?: AppConfig | null) => {
+      const activeCfg = cfg ?? configRef.current;
+
+      if (state.defaultOutputId) {
+        setActiveOutputId(state.defaultOutputId);
+      }
+
+      if (activeCfg?.encoder.rotateAction === "mic_gain") {
+        volumeRef.current = state.micVolume;
+        setVolume(state.micVolume);
+      } else if (
+        !activeCfg ||
+        activeCfg.encoder.rotateAction === "master_volume"
+      ) {
+        volumeRef.current = state.masterVolume;
+        setVolume(state.masterVolume);
+      }
+
+      if (
+        !activeCfg ||
+        activeCfg.switch1.onAction === "mic_unmute" ||
+        activeCfg.switch1.offAction === "mic_mute"
+      ) {
+        setSw1On(!state.micMuted);
+      } else if (
+        activeCfg.switch1.onAction === "mic_mute" ||
+        activeCfg.switch1.offAction === "mic_unmute"
+      ) {
+        setSw1On(state.micMuted);
+      }
+
+      if (
+        activeCfg &&
+        (activeCfg.switch2.onAction === "mic_unmute" ||
+          activeCfg.switch2.offAction === "mic_mute")
+      ) {
+        setSw2On(!state.micMuted);
+      } else if (
+        activeCfg &&
+        (activeCfg.switch2.onAction === "mic_mute" ||
+          activeCfg.switch2.offAction === "mic_unmute")
+      ) {
+        setSw2On(state.micMuted);
+      }
+
+      if (activeCfg && state.defaultOutputId) {
+        if (
+          activeCfg.switch1.onAction === "audio_output" &&
+          activeCfg.switch1.offAction === "audio_output"
+        ) {
+          if (activeCfg.switch1.onDeviceId === state.defaultOutputId) {
+            setSw1On(true);
+          } else if (activeCfg.switch1.offDeviceId === state.defaultOutputId) {
+            setSw1On(false);
+          }
+        }
+        if (
+          activeCfg.switch2.onAction === "audio_output" &&
+          activeCfg.switch2.offAction === "audio_output"
+        ) {
+          if (activeCfg.switch2.onDeviceId === state.defaultOutputId) {
+            setSw2On(true);
+          } else if (activeCfg.switch2.offDeviceId === state.defaultOutputId) {
+            setSw2On(false);
+          }
+        }
+      }
+    },
+    []
+  );
+
+  const syncWithWindowsAudio = useCallback(
+    async (cfg?: AppConfig | null) => {
+      try {
+        const state = await invoke<AudioState>("get_audio_state");
+        applyAudioState(state, cfg);
+      } catch {
+        // Sin dispositivo de audio activo: conservamos el estado actual
+      }
+    },
+    [applyAudioState]
+  );
+
   useEffect(() => {
     async function init() {
       try {
@@ -68,6 +169,10 @@ export default function App() {
         setConfig(loaded);
         setConfigPath(path);
         setSaveState("saved");
+        await Promise.all([
+          syncWithWindowsAudio(loaded),
+          refreshOutputDevices(),
+        ]);
       } catch (err) {
         setSaveState("error");
         setErrorMsg(String(err));
@@ -80,9 +185,37 @@ export default function App() {
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, []);
+  }, [syncWithWindowsAudio, refreshOutputDevices]);
 
-  // Atajos: 1-4 módulos, Ctrl+J eventos, Esc cerrar configuración
+  useEffect(() => {
+    let active = true;
+    let unlistenFn: (() => void) | undefined;
+    let prevOutputId: string | null = null;
+
+    listen<AudioState>("audio-state-changed", (event) => {
+      if (!active) return;
+      applyAudioState(event.payload);
+      if (
+        event.payload.defaultOutputId &&
+        event.payload.defaultOutputId !== prevOutputId
+      ) {
+        prevOutputId = event.payload.defaultOutputId;
+        void refreshOutputDevices();
+      }
+    }).then((unlisten) => {
+      if (active) {
+        unlistenFn = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+
+    return () => {
+      active = false;
+      if (unlistenFn) unlistenFn();
+    };
+  }, [applyAudioState, refreshOutputDevices]);
+
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape" && settingsOpen) {
@@ -118,73 +251,62 @@ export default function App() {
     listen<HardwareEvent>("hardware-event", (event) => {
       if (!active) return;
       const cfg = configRef.current;
-      const { control, raw, value } = event.payload;
+      const {
+        control,
+        raw,
+        value,
+        actionLabel,
+        volume: realVol,
+        defaultOutputId,
+      } = event.payload;
 
-      let resolvedAction = raw;
-      let osdTitle: string | null = null;
-      let osdSubtitle: string | null = null;
-      let osdProgress: number | null = null;
+      if (defaultOutputId) {
+        setActiveOutputId(defaultOutputId);
+      }
 
       if (control === "switch1") {
-        const isOn = value === 1;
-        setSw1On(isOn);
-        if (cfg) {
-          const actionId = isOn ? cfg.switch1.onAction : cfg.switch1.offAction;
-          resolvedAction = getActionLabel(actionId);
-          if (actionId !== "none") {
-            osdTitle = getActionShort(actionId);
-          }
+        setSw1On(value === 1);
+        if (typeof realVol === "number") {
+          volumeRef.current = realVol;
+          setVolume(realVol);
         }
       } else if (control === "switch2") {
-        const isOn = value === 1;
-        setSw2On(isOn);
-        if (cfg) {
-          const actionId = isOn ? cfg.switch2.onAction : cfg.switch2.offAction;
-          resolvedAction = getActionLabel(actionId);
-          if (actionId !== "none") {
-            osdTitle = getActionShort(actionId);
-          }
+        setSw2On(value === 1);
+        if (typeof realVol === "number") {
+          volumeRef.current = realVol;
+          setVolume(realVol);
         }
       } else if (control === "encoder_rotate") {
-        const step = cfg?.encoder.step ?? 5;
-        const nextVol = Math.max(
-          0,
-          Math.min(100, volumeRef.current + value * step)
-        );
-        volumeRef.current = nextVol;
-        setVolume(nextVol);
-        if (cfg) {
-          const dir = value > 0 ? `+${step}%` : `-${step}%`;
-          resolvedAction = `${getActionLabel(cfg.encoder.rotateAction)} (${dir})`;
-          if (cfg.encoder.rotateAction !== "none") {
-            osdTitle = getActionShort(cfg.encoder.rotateAction);
-            osdSubtitle = `${nextVol}%`;
-            osdProgress = nextVol;
-          }
+        if (typeof realVol === "number") {
+          volumeRef.current = realVol;
+          setVolume(realVol);
+        } else if (cfg && cfg.encoder.rotateAction !== "none") {
+          const step = cfg.encoder.step ?? 5;
+          const nextVol = Math.max(
+            0,
+            Math.min(100, volumeRef.current + value * step)
+          );
+          volumeRef.current = nextVol;
+          setVolume(nextVol);
+          void invoke("show_osd", {
+            title: getActionShort(cfg.encoder.rotateAction),
+            subtitle: `${nextVol}%`,
+            progress: nextVol,
+          });
         }
       } else if (control === "encoder_click") {
         setPlaying((prev) => !prev);
-        if (cfg) {
-          resolvedAction = getActionLabel(cfg.encoder.clickAction);
-          if (cfg.encoder.clickAction !== "none") {
-            osdTitle = getActionShort(cfg.encoder.clickAction);
-          }
+        if (typeof realVol === "number") {
+          volumeRef.current = realVol;
+          setVolume(realVol);
         }
-      }
-
-      if (osdTitle) {
-        void invoke("show_osd", {
-          title: osdTitle,
-          subtitle: osdSubtitle,
-          progress: osdProgress,
-        });
       }
 
       const entry: EventLogEntry = {
         id: logIdRef.current++,
         time: formatNow(),
         raw,
-        action: resolvedAction,
+        action: actionLabel,
       };
       setLogs((prev) => [entry, ...prev].slice(0, 40));
     }).then((unlisten) => {
@@ -233,10 +355,14 @@ export default function App() {
           }, 350);
         }
 
+        if (next.encoder.rotateAction !== prev.encoder.rotateAction) {
+          void syncWithWindowsAudio(next);
+        }
+
         return next;
       });
     },
-    [persistConfig]
+    [persistConfig, syncWithWindowsAudio]
   );
 
   const handleReset = useCallback(async () => {
@@ -250,11 +376,12 @@ export default function App() {
       setConfig(defaults);
       setSaveState("saved");
       setErrorMsg(null);
+      await syncWithWindowsAudio(defaults);
     } catch (err) {
       setSaveState("error");
       setErrorMsg(String(err));
     }
-  }, []);
+  }, [syncWithWindowsAudio]);
 
   const handleOpenConfigDir = useCallback(async () => {
     try {
@@ -303,158 +430,30 @@ export default function App() {
 
   if (!config) {
     return (
-      <div className="h-screen flex items-center justify-center text-xs text-[var(--text-muted)]">
+      <div className="h-screen bg-[#0B0E14] flex items-center justify-center text-xs text-slate-400">
         Cargando configuración local...
       </div>
     );
   }
 
-  const ledOff = config.led.mode === "off" || config.led.brightness === 0;
-  const activeLedColor =
-    config.led.mode === "status"
-      ? sw1On
-        ? config.led.colorHex
-        : "#ef4444"
-      : config.led.colorHex;
-  const ledIntensity = ledOff ? 0 : Math.max(0.32, config.led.brightness / 100);
-
   return (
-    <div className="h-screen flex flex-col canvas-workbench text-[var(--text-primary)] relative overflow-hidden">
-      {/* CAPA DE FONDO COMPLETA: ondas, estelas luminosas y halos */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div
-          className="absolute -top-24 -left-20 w-[420px] h-[420px] rounded-full blur-3xl opacity-45 ambient-orb"
-          style={{
-            background:
-              "radial-gradient(circle, rgba(249,115,22,0.45) 0%, rgba(249,115,22,0) 70%)",
-          }}
-        />
-        <div
-          className="absolute -bottom-24 right-[18%] w-[460px] h-[460px] rounded-full blur-3xl opacity-45 ambient-orb"
-          style={{
-            animationDelay: "-5s",
-            background:
-              "radial-gradient(circle, rgba(14,165,233,0.42) 0%, rgba(14,165,233,0) 70%)",
-          }}
-        />
+    <div className="h-screen flex flex-col bg-[#0B0E14] text-slate-100 relative overflow-hidden">
+      {/* FONDO CANVAS MODERNO / MINIMALISTA */}
+      <TechBackground
+        config={config.background}
+        volume={volume}
+        pulseKey={logs[0]?.id ?? 0}
+      />
 
-        {!ledOff && (
-          <div
-            className="absolute top-1/2 left-[38%] -translate-x-1/2 -translate-y-1/2 w-[580px] h-[280px] rounded-full blur-3xl transition-all duration-500"
-            style={{
-              background: `radial-gradient(circle, ${activeLedColor} 0%, transparent 72%)`,
-              opacity: ledIntensity * 0.24,
-            }}
-          />
-        )}
-
-        <svg
-          viewBox="0 0 1200 680"
-          preserveAspectRatio="none"
-          className="absolute inset-0 w-full h-full"
-        >
-          <defs>
-            <linearGradient id="trailOrange" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#ea580c" stopOpacity="0.15" />
-              <stop offset="50%" stopColor="#f97316" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#fb923c" stopOpacity="0.95" />
-            </linearGradient>
-            <linearGradient id="trailCyan" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#0284c7" stopOpacity="0.9" />
-              <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#0284c7" stopOpacity="0.2" />
-            </linearGradient>
-            <linearGradient id="trailSlate" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#475569" stopOpacity="0.15" />
-              <stop offset="50%" stopColor="#ffffff" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity="0.88" />
-            </linearGradient>
-            <filter id="trailGlow" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="3.5" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
-          <path
-            d="M -40 155 C 220 55, 420 275, 680 175 C 900 90, 1040 215, 1240 130"
-            fill="none"
-            stroke="rgba(30, 41, 59, 0.2)"
-            strokeWidth="1.4"
-          />
-          <path
-            d="M -40 375 C 250 265, 440 475, 740 335 C 940 245, 1080 390, 1240 300"
-            fill="none"
-            stroke="rgba(30, 41, 59, 0.17)"
-            strokeWidth="1.3"
-          />
-          <path
-            d="M -40 535 C 240 605, 490 420, 780 525 C 990 600, 1110 475, 1240 520"
-            fill="none"
-            stroke="rgba(30, 41, 59, 0.2)"
-            strokeWidth="1.4"
-          />
-          <path
-            d="M -40 86 C 300 165, 580 30, 910 115 C 1060 150, 1155 100, 1240 72"
-            fill="none"
-            stroke="rgba(30, 41, 59, 0.12)"
-            strokeWidth="1"
-            strokeDasharray="4 6"
-          />
-
-          <path
-            d="M -40 155 C 220 55, 420 275, 680 175 C 900 90, 1040 215, 1240 130"
-            pathLength={100}
-            fill="none"
-            stroke="url(#trailOrange)"
-            strokeWidth="3.2"
-            strokeLinecap="round"
-            filter="url(#trailGlow)"
-            className="wave-trail-orange"
-          />
-          <path
-            d="M -40 375 C 250 265, 440 475, 740 335 C 940 245, 1080 390, 1240 300"
-            pathLength={100}
-            fill="none"
-            stroke="url(#trailCyan)"
-            strokeWidth="3"
-            strokeLinecap="round"
-            filter="url(#trailGlow)"
-            className="wave-trail-cyan"
-          />
-          <path
-            d="M -40 535 C 240 605, 490 420, 780 525 C 990 600, 1110 475, 1240 520"
-            pathLength={100}
-            fill="none"
-            stroke="url(#trailSlate)"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-            filter="url(#trailGlow)"
-            className="wave-trail-slate"
-          />
-        </svg>
-
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle at 1px 1px, rgba(15,23,42,0.13) 1px, transparent 0)",
-            backgroundSize: "24px 24px",
-          }}
-        />
-      </div>
-
-      {/* CABECERA SUPERIOR EN GRAFITO OSCURO */}
-      <header className="h-9 shrink-0 px-4 border-b border-white/10 bg-[#1c212c]/95 backdrop-blur-md flex items-center justify-between relative z-10 text-slate-100">
+      {/* CABECERA SUPERIOR */}
+      <header className="h-9 shrink-0 px-4 border-b border-white/10 bg-[#151922]/92 backdrop-blur-md flex items-center justify-between relative z-10 text-slate-100">
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-[#f97316] shadow-[0_0_8px_rgba(249,115,22,0.7)]" />
+          <span className="w-2 h-2 rounded-full bg-[#f97316] shadow-[0_0_8px_rgba(249,115,22,0.75)]" />
           <h1 className="text-xs font-bold tracking-tight text-white">
             Desk Controller
           </h1>
           <span className="font-mono-tech text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-white/10 border border-white/12 text-slate-300">
-            DESK-01 · v0.2
+            DESK-01 · v0.3
           </span>
         </div>
 
@@ -473,19 +472,21 @@ export default function App() {
         </div>
       </header>
 
-      {/* ZONA PRINCIPAL: Carcasa + Panel flotante derecho */}
+      {/* ZONA PRINCIPAL */}
       <div className="flex-1 min-h-0 flex relative z-10">
-        <DeviceCanvas
-          config={config}
-          selected={selected}
-          onSelect={setSelected}
-          sw1On={sw1On}
-          sw2On={sw2On}
-          volume={volume}
-          playing={playing}
-          lastEvent={logs[0] ?? null}
-          onSimulate={fireSimulated}
-        />
+        <div className="flex-1 min-h-0 flex modern-device-stage">
+          <DeviceCanvas
+            config={config}
+            selected={selected}
+            onSelect={setSelected}
+            sw1On={sw1On}
+            sw2On={sw2On}
+            volume={volume}
+            playing={playing}
+            lastEvent={logs[0] ?? null}
+            onSimulate={fireSimulated}
+          />
+        </div>
 
         <Inspector
           config={config}
@@ -496,13 +497,16 @@ export default function App() {
           sw2On={sw2On}
           volume={volume}
           playing={playing}
+          outputDevices={outputDevices}
+          activeOutputId={activeOutputId}
+          onRefreshDevices={refreshOutputDevices}
           onSimulate={fireSimulated}
         />
       </div>
 
       {/* CAJÓN PLEGABLE DE EVENTOS (Ctrl+J) */}
       {drawerOpen && (
-        <section className="h-32 shrink-0 border-t border-white/10 bg-[#171b24]/95 backdrop-blur-md flex flex-col relative z-20 text-slate-100">
+        <section className="h-32 shrink-0 border-t border-white/10 bg-[#151922]/95 backdrop-blur-md flex flex-col relative z-20 text-slate-100">
           <div className="h-7 px-4 border-b border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2 text-[10.5px] font-semibold text-slate-300">
               <Terminal className="w-3 h-3 text-[#fb923c]" />
@@ -518,7 +522,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto inspector-scroll px-4 py-1.5 font-mono-tech text-[10.5px] space-y-1 bg-[#12151d]/90">
+          <div className="flex-1 overflow-y-auto inspector-scroll px-4 py-1.5 font-mono-tech text-[10.5px] space-y-1 bg-[#10131B]/90">
             {logs.length === 0 ? (
               <p className="text-slate-500">
                 Sin eventos todavía. Accioná una palanca o girá la perilla para
@@ -544,8 +548,8 @@ export default function App() {
         </section>
       )}
 
-      {/* BARRA INFERIOR EN GRAFITO OSCURO (32px) */}
-      <footer className="h-8 shrink-0 px-3.5 border-t border-white/10 bg-[#151922]/95 backdrop-blur-md flex items-center justify-between gap-3 relative z-20 text-slate-200">
+      {/* BARRA INFERIOR */}
+      <footer className="h-8 shrink-0 px-3.5 border-t border-white/10 bg-[#141820]/94 backdrop-blur-md flex items-center justify-between gap-3 relative z-20 text-slate-200">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"

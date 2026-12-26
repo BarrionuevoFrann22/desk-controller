@@ -6,11 +6,12 @@ import {
   BellOff,
   Check,
   CircleDot,
-  Headphones,
+  Keyboard,
   Mic,
   MicOff,
   Play,
   Power,
+  RefreshCw,
   RotateCw,
   SkipForward,
   Sliders,
@@ -22,9 +23,12 @@ import {
 } from "lucide-react";
 import {
   AppConfig,
+  AudioOutputDevice,
   ENCODER_CLICK_ACTIONS,
   ENCODER_ROTATE_ACTIONS,
   getActionShort,
+  getAutoShortDeviceName,
+  getDeviceDisplayShort,
   LED_PRESETS,
   SelectedControl,
   SWITCH_ACTIONS,
@@ -39,6 +43,9 @@ interface InspectorProps {
   sw2On: boolean;
   volume: number;
   playing: boolean;
+  outputDevices: AudioOutputDevice[];
+  activeOutputId: string | null;
+  onRefreshDevices: () => void;
   onSimulate: (control: string, raw: string, value: number) => void;
 }
 
@@ -52,12 +59,16 @@ const TABS: { id: SelectedControl; label: string }[] = [
 type IconComponent = ComponentType<{ className?: string }>;
 
 const ACTION_META: Record<string, { icon: IconComponent; desc: string }> = {
-  mic_unmute: { icon: Mic, desc: "Habilita captura de entrada" },
-  mic_mute: { icon: MicOff, desc: "Silencia el micrófono" },
-  audio_headphones: { icon: Headphones, desc: "Salida a auriculares" },
-  audio_speakers: { icon: Speaker, desc: "Salida a parlantes" },
-  discord_deafen: { icon: BellOff, desc: "Silencia audio y voz" },
-  discord_undeafen: { icon: Bell, desc: "Restaura audio y voz" },
+  mic_unmute: { icon: Mic, desc: "Activa el mic en todo Windows" },
+  mic_mute: { icon: MicOff, desc: "Silencia el mic en todo Windows" },
+  discord_unmute: { icon: Mic, desc: "Solo Discord · Ctrl+Alt+Shift+M" },
+  discord_mute: { icon: MicOff, desc: "Solo Discord · Ctrl+Alt+Shift+M" },
+  discord_mute_toggle: { icon: MicOff, desc: "Solo Discord · Ctrl+Alt+Shift+M" },
+  discord_deafen: { icon: BellOff, desc: "Solo Discord · Ctrl+Alt+Shift+P" },
+  discord_undeafen: { icon: Bell, desc: "Solo Discord · Ctrl+Alt+Shift+P" },
+  discord_deafen_toggle: { icon: BellOff, desc: "Solo Discord · Ctrl+Alt+Shift+P" },
+  audio_output: { icon: Speaker, desc: "Cambia a un dispositivo real de Windows" },
+  audio_output_cycle: { icon: RefreshCw, desc: "Rota entre tus salidas favoritas" },
   master_volume: { icon: Volume2, desc: "Volumen maestro de Windows" },
   app_volume: { icon: Sliders, desc: "Volumen de ventana activa" },
   mic_gain: { icon: Mic, desc: "Nivel de entrada del mic" },
@@ -78,6 +89,9 @@ export function Inspector({
   sw2On,
   volume,
   playing,
+  outputDevices,
+  activeOutputId,
+  onRefreshDevices,
   onSimulate,
 }: InspectorProps) {
   const [switchPos, setSwitchPos] = useState<"on" | "off">("on");
@@ -171,6 +185,29 @@ export function Inspector({
           }
         : null;
 
+  const currentSwitchAction = activeSwitch
+    ? switchPos === "on"
+      ? activeSwitch.cfg.onAction
+      : activeSwitch.cfg.offAction
+    : "";
+
+  const currentSwitchDeviceId = activeSwitch
+    ? switchPos === "on"
+      ? activeSwitch.cfg.onDeviceId
+      : activeSwitch.cfg.offDeviceId
+    : null;
+
+  const currentSelectedDevice = outputDevices.find(
+    (d) => d.id === currentSwitchDeviceId
+  );
+
+  const showDiscordHint =
+    (activeSwitch &&
+      (activeSwitch.cfg.onAction.startsWith("discord_") ||
+        activeSwitch.cfg.offAction.startsWith("discord_"))) ||
+    (selected === "encoder" &&
+      config.encoder.clickAction.startsWith("discord_"));
+
   return (
     <aside className="w-[288px] shrink-0 my-3 mr-3 rounded-2xl inspector-dark text-slate-100 flex flex-col overflow-hidden">
       {/* Pestañas superiores unificadas */}
@@ -196,7 +233,7 @@ export function Inspector({
         </div>
       </div>
 
-      {/* Cuerpo plano sin tarjetas anidadas */}
+      {/* Cuerpo plano */}
       <div className="flex-1 overflow-y-auto inspector-scroll divide-y divide-white/10">
         {activeSwitch && (
           <>
@@ -275,7 +312,13 @@ export function Inspector({
                       switchPos === "on" ? "text-[#fb923c]" : "text-slate-500"
                     }`}
                   >
-                    {getActionShort(activeSwitch.cfg.onAction)}
+                    {activeSwitch.cfg.onAction === "audio_output"
+                      ? getDeviceDisplayShort(
+                          activeSwitch.cfg.onDeviceId,
+                          outputDevices,
+                          config.outputAliases
+                        )
+                      : getActionShort(activeSwitch.cfg.onAction)}
                   </span>
                 </button>
                 <button
@@ -295,16 +338,131 @@ export function Inspector({
                       switchPos === "off" ? "text-[#fb923c]" : "text-slate-500"
                     }`}
                   >
-                    {getActionShort(activeSwitch.cfg.offAction)}
+                    {activeSwitch.cfg.offAction === "audio_output"
+                      ? getDeviceDisplayShort(
+                          activeSwitch.cfg.offDeviceId,
+                          outputDevices,
+                          config.outputAliases
+                        )
+                      : getActionShort(activeSwitch.cfg.offAction)}
                   </span>
                 </button>
               </div>
 
+              {showDiscordHint && (
+                <div className="rounded-lg bg-[#5865F2]/15 border border-[#5865F2]/40 px-2.5 py-2 flex items-start gap-2">
+                  <Keyboard className="w-3.5 h-3.5 text-[#99a4ff] shrink-0 mt-0.5" />
+                  <p className="text-[10px] text-slate-300 leading-snug">
+                    En Discord → Atajos asigná{" "}
+                    <span className="font-mono-tech text-white font-semibold">
+                      Ctrl+Alt+Shift+M
+                    </span>{" "}
+                    (Mic) y{" "}
+                    <span className="font-mono-tech text-white font-semibold">
+                      P
+                    </span>{" "}
+                    (Ensordecer).
+                  </p>
+                </div>
+              )}
+
+              {/* Selector real de dispositivo Windows cuando la acción es Cambiar salida */}
+              {currentSwitchAction === "audio_output" && (
+                <div className="rounded-xl bg-black/35 border border-[#f97316]/35 p-2.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-tech text-[9.5px] font-semibold uppercase tracking-wider text-[#fb923c]">
+                      Salida para {switchPos === "on" ? "Arriba (ON)" : "Abajo (OFF)"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRefreshDevices}
+                      title="Actualizar lista de dispositivos de Windows"
+                      className="flex items-center gap-1 text-[9.5px] text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <RefreshCw className="w-2.5 h-2.5" />
+                      Actualizar
+                    </button>
+                  </div>
+
+                  <select
+                    value={currentSwitchDeviceId ?? ""}
+                    onChange={(e) => {
+                      const key = activeSwitch.id;
+                      const picked = e.target.value || null;
+                      onUpdate(
+                        (prev) => ({
+                          ...prev,
+                          [key]: {
+                            ...prev[key],
+                            ...(switchPos === "on"
+                              ? { onDeviceId: picked }
+                              : { offDeviceId: picked }),
+                          },
+                        }),
+                        true
+                      );
+                    }}
+                    className="w-full rounded-lg bg-[#181c26] border border-white/15 focus:border-[#f97316] px-2 py-1.5 text-[11px] font-medium text-white focus:outline-none cursor-pointer"
+                  >
+                    <option value="" className="bg-[#181c26] text-slate-400">
+                      — Elegir dispositivo de Windows —
+                    </option>
+                    {outputDevices.map((dev) => {
+                      const isCurrent =
+                        dev.id === activeOutputId || dev.isDefault;
+                      return (
+                        <option
+                          key={dev.id}
+                          value={dev.id}
+                          className="bg-[#181c26] text-white"
+                        >
+                          {isCurrent ? "● " : ""}
+                          {dev.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  {currentSwitchDeviceId && (
+                    <div className="space-y-1">
+                      <span className="block font-mono-tech text-[9px] uppercase tracking-wider text-slate-400">
+                        Nombre corto en OSD (ej: AURIS, TV)
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={14}
+                        placeholder={
+                          currentSelectedDevice
+                            ? getAutoShortDeviceName(currentSelectedDevice.name)
+                            : "Ej: AURIS o TV"
+                        }
+                        value={config.outputAliases[currentSwitchDeviceId] ?? ""}
+                        onChange={(e) => {
+                          const devId = currentSwitchDeviceId;
+                          const val = e.target.value;
+                          onUpdate(
+                            (prev) => {
+                              const nextAliases = { ...prev.outputAliases };
+                              if (val.trim()) {
+                                nextAliases[devId] = val;
+                              } else {
+                                delete nextAliases[devId];
+                              }
+                              return { ...prev, outputAliases: nextAliases };
+                            },
+                            false
+                          );
+                        }}
+                        className="w-full rounded-lg bg-black/40 border border-white/12 focus:border-[#f97316] px-2 py-1 text-[11px] font-mono-tech uppercase text-white placeholder:text-slate-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {renderActionList(
                 SWITCH_ACTIONS,
-                switchPos === "on"
-                  ? activeSwitch.cfg.onAction
-                  : activeSwitch.cfg.offAction,
+                currentSwitchAction,
                 (value) => {
                   const key = activeSwitch.id;
                   onUpdate(
@@ -413,6 +571,98 @@ export function Inspector({
                   Probar
                 </button>
               </div>
+
+              {showDiscordHint && (
+                <div className="rounded-lg bg-[#5865F2]/15 border border-[#5865F2]/40 px-2.5 py-2 flex items-start gap-2">
+                  <Keyboard className="w-3.5 h-3.5 text-[#99a4ff] shrink-0 mt-0.5" />
+                  <p className="text-[10px] text-slate-300 leading-snug">
+                    En Discord → Atajos asigná{" "}
+                    <span className="font-mono-tech text-white font-semibold">
+                      Ctrl+Alt+Shift+M
+                    </span>{" "}
+                    (Mic) o{" "}
+                    <span className="font-mono-tech text-white font-semibold">
+                      P
+                    </span>{" "}
+                    (Ensordecer).
+                  </p>
+                </div>
+              )}
+
+              {/* Selector de salidas favoritas para rotación (3+ dispositivos) */}
+              {config.encoder.clickAction === "audio_output_cycle" && (
+                <div className="rounded-xl bg-black/35 border border-[#f97316]/35 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-tech text-[9.5px] font-semibold uppercase tracking-wider text-[#fb923c]">
+                      Salidas en la rotación
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRefreshDevices}
+                      className="flex items-center gap-1 text-[9.5px] text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <RefreshCw className="w-2.5 h-2.5" />
+                      Actualizar
+                    </button>
+                  </div>
+                  <p className="text-[9.5px] text-slate-400 leading-snug">
+                    Tildá solo las salidas que usás (si no tildás ninguna, rota por todas).
+                  </p>
+                  <div className="space-y-1">
+                    {outputDevices.map((dev) => {
+                      const checked = config.cycleOutputs.includes(dev.id);
+                      const shortName =
+                        config.outputAliases[dev.id]?.trim() ||
+                        getAutoShortDeviceName(dev.name);
+                      return (
+                        <button
+                          key={dev.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdate(
+                              (prev) => {
+                                const exists = prev.cycleOutputs.includes(
+                                  dev.id
+                                );
+                                const next = exists
+                                  ? prev.cycleOutputs.filter(
+                                      (id) => id !== dev.id
+                                    )
+                                  : [...prev.cycleOutputs, dev.id];
+                                return { ...prev, cycleOutputs: next };
+                              },
+                              true
+                            )
+                          }
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                            checked
+                              ? "bg-[#f97316]/15 border-[#f97316]/55 text-white"
+                              : "bg-white/[0.02] border-white/10 text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[10.5px] font-semibold truncate">
+                              {shortName}
+                            </p>
+                            <p className="text-[9px] text-slate-400 truncate">
+                              {dev.name}
+                            </p>
+                          </div>
+                          <span
+                            className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                              checked
+                                ? "bg-[#f97316] border-[#fb923c] text-white"
+                                : "border-white/20 bg-black/30"
+                            }`}
+                          >
+                            {checked && <Check className="w-2.5 h-2.5" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {renderActionList(
                 ENCODER_CLICK_ACTIONS,

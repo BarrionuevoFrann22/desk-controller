@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -14,12 +15,24 @@ fn default_true() -> bool {
     true
 }
 
+fn default_bg_preset() -> String {
+    "pcb-traces".to_string()
+}
+
+fn default_bg_intensity() -> u8 {
+    70
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwitchConfig {
     pub label: String,
     pub on_action: String,
     pub off_action: String,
+    #[serde(default)]
+    pub on_device_id: Option<String>,
+    #[serde(default)]
+    pub off_device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +97,42 @@ impl OsdConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BackgroundConfig {
+    #[serde(default = "default_bg_preset")]
+    pub preset: String,
+    #[serde(default = "default_true")]
+    pub animated: bool,
+    #[serde(default = "default_bg_intensity")]
+    pub intensity: u8,
+}
+
+impl Default for BackgroundConfig {
+    fn default() -> Self {
+        Self {
+            preset: default_bg_preset(),
+            animated: true,
+            intensity: default_bg_intensity(),
+        }
+    }
+}
+
+impl BackgroundConfig {
+    pub fn sanitize(&mut self) {
+        const VALID_PRESETS: [&str; 4] = [
+            "studio-light",
+            "dot-matrix",
+            "pcb-traces",
+            "ambient-mesh",
+        ];
+        if !VALID_PRESETS.contains(&self.preset.as_str()) {
+            self.preset = default_bg_preset();
+        }
+        self.intensity = self.intensity.min(100);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     pub version: u32,
     pub switch1: SwitchConfig,
@@ -92,6 +141,12 @@ pub struct AppConfig {
     pub led: LedConfig,
     #[serde(default)]
     pub osd: OsdConfig,
+    #[serde(default)]
+    pub background: BackgroundConfig,
+    #[serde(default)]
+    pub output_aliases: BTreeMap<String, String>,
+    #[serde(default)]
+    pub cycle_outputs: Vec<String>,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
     pub serial_port: Option<String>,
@@ -101,16 +156,20 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             switch1: SwitchConfig {
                 label: "Palanca 1".to_string(),
                 on_action: "mic_unmute".to_string(),
                 off_action: "mic_mute".to_string(),
+                on_device_id: None,
+                off_device_id: None,
             },
             switch2: SwitchConfig {
                 label: "Palanca 2".to_string(),
-                on_action: "audio_headphones".to_string(),
-                off_action: "audio_speakers".to_string(),
+                on_action: "audio_output".to_string(),
+                off_action: "audio_output".to_string(),
+                on_device_id: None,
+                off_device_id: None,
             },
             encoder: EncoderConfig {
                 label: "Perilla Principal".to_string(),
@@ -124,6 +183,9 @@ impl Default for AppConfig {
                 brightness: 80,
             },
             osd: OsdConfig::default(),
+            background: BackgroundConfig::default(),
+            output_aliases: BTreeMap::new(),
+            cycle_outputs: Vec::new(),
             close_to_tray: true,
             serial_port: None,
             simulator_enabled: true,
@@ -142,6 +204,37 @@ impl AppConfig {
         if self.encoder.label.trim().is_empty() {
             self.encoder.label = "Perilla Principal".to_string();
         }
+
+        for sw in [&mut self.switch1, &mut self.switch2] {
+            if matches!(sw.on_action.as_str(), "audio_headphones" | "audio_speakers") {
+                sw.on_action = "audio_output".to_string();
+            }
+            if matches!(sw.off_action.as_str(), "audio_headphones" | "audio_speakers") {
+                sw.off_action = "audio_output".to_string();
+            }
+            if sw.on_device_id.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                sw.on_device_id = None;
+            }
+            if sw.off_device_id.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                sw.off_device_id = None;
+            }
+        }
+
+        self.output_aliases = self
+            .output_aliases
+            .iter()
+            .filter_map(|(k, v)| {
+                let clean = v.trim().chars().take(16).collect::<String>();
+                if k.trim().is_empty() || clean.is_empty() {
+                    None
+                } else {
+                    Some((k.clone(), clean))
+                }
+            })
+            .collect();
+
+        self.cycle_outputs.retain(|id| !id.trim().is_empty());
+
         self.encoder.step = self.encoder.step.clamp(1, 20);
         if !matches!(self.led.mode.as_str(), "status" | "solid" | "off") {
             self.led.mode = "status".to_string();
@@ -151,6 +244,7 @@ impl AppConfig {
         }
         self.led.brightness = self.led.brightness.min(100);
         self.osd.sanitize();
+        self.background.sanitize();
     }
 }
 
