@@ -1,5 +1,258 @@
 @import "tailwindcss";
 
-body {
-  @apply bg-zinc-950 text-zinc-100 antialiased select-none;
+:root {
+  color-scheme: light;
+
+  /* Entorno claro calibrado para alto brillo */
+  --bg-canvas: #cbd5e4;
+  --bg-panel: #eef2f7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #c0ccdd;
+
+  /* Líneas divisorias con contraste real */
+  --border-hairline: rgba(15, 23, 42, 0.14);
+  --border-strong: rgba(15, 23, 42, 0.26);
+
+  /* Textos en grafito profundo */
+  --text-primary: #0f141e;
+  --text-secondary: #394252;
+  --text-muted: #5a6578;
+
+  /* Acento industrial */
+  --accent: #ea580c;
+  --accent-bright: #f97316;
+  --accent-soft: rgba(234, 88, 12, 0.14);
+  --accent-border: rgba(234, 88, 12, 0.55);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+.font-mono-tech {
+  font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Superficie de trabajo continua a pantalla completa */
+.canvas-workbench {
+  background: radial-gradient(
+    ellipse at 38% 45%,
+    #e5ebf4 0%,
+    #ced8e7 52%,
+    #b7c4d8 100%
+  );
+}
+
+/* Animaciones livianas de estelas de luz sobre ondas */
+@keyframes trail-flow-right {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: -116;
+  }
+}
+
+@keyframes trail-flow-left {
+  0% {
+    stroke-dashoffset: -116;
+  }
+  100% {
+    stroke-dashoffset: 24;
+  }
+}
+
+@keyframes ambient-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(28px, -18px, 0) scale(1.08);
+  }
+}
+
+.wave-trail-orange {
+  stroke-dasharray: 24 116;
+  animation: trail-flow-right 7s linear infinite;
+}
+
+.wave-trail-cyan {
+  stroke-dasharray: 24 116;
+  animation: trail-flow-left 10s linear infinite;
+}
+
+.wave-trail-slate {
+  stroke-dasharray: 20 120;
+  animation: trail-flow-right 12.5s linear infinite;
+  animation-delay: -4s;
+}
+
+.ambient-orb {
+  animation: ambient-float 11s ease-in-out infinite;
+}
+
+/* Carcasa física en grafito anodizado oscuro */
+.chassis-dark {
+  background: linear-gradient(170deg, #282d3a 0%, #1c202a 50%, #13161e 100%);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(10, 12, 18, 0.9),
+    0 34px 62px -18px rgba(15, 23, 42, 0.52),
+    0 14px 26px -10px rgba(15, 23, 42, 0.34);
+}
+
+/* Panel Inspector en grafito oscuro unificado (haciendo juego con la carcasa) */
+.inspector-dark {
+  background: linear-gradient(180deg, #212632 0%, #171b24 55%, #12151d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(10, 12, 18, 0.85),
+    0 24px 48px -18px rgba(15, 23, 42, 0.48);
+}
+
+/* Placas internas oscuras */
+.module-plate-dark {
+  background: linear-gradient(180deg, #303747 0%, #232834 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 6px 14px -6px rgba(0, 0, 0, 0.55);
+}
+
+.module-plate-dark:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 8px 18px -6px rgba(0, 0, 0, 0.65);
+}
+
+.module-plate-dark-selected {
+  background: linear-gradient(180deg, #363e50 0%, #262c3a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 0 1.5px var(--accent-bright),
+    0 10px 24px -10px rgba(249, 115, 22, 0.45);
+}
+
+/* Aro fresado oscuro alrededor de la perilla */
+.dial-bezel-dark {
+  background: linear-gradient(180deg, #1b1f28 0%, #242936 100%);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.65),
+    0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+/* Pozo mecanizado para perilla y LED */
+.machined-well-dark {
+  background: linear-gradient(180deg, #0e1016 0%, #191d26 100%);
+  box-shadow:
+    inset 0 3px 7px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Perilla de aluminio cepillado oscuro */
+.knob-anodized {
+  background: radial-gradient(circle at 50% 22%, #636b7f 0%, #3d4352 54%, #252a35 100%);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 10px 20px -4px rgba(0, 0, 0, 0.75);
+}
+
+.knob-anodized:hover:not(:disabled) {
+  background: radial-gradient(circle at 50% 22%, #70798f 0%, #464d5e 54%, #2b303d 100%);
+}
+
+/* Botones claros de la barra inferior */
+.silver-pill {
+  background: linear-gradient(180deg, #ffffff 0%, #e7ecf4 100%);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.silver-pill:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffffff 0%, #dce3ef 100%);
+}
+
+/* Botones oscuros dentro de la carcasa */
+.dark-mini-btn {
+  background: linear-gradient(180deg, #3c4354 0%, #2a2f3d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 2px 4px rgba(0, 0, 0, 0.45);
+}
+
+.dark-mini-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #474f63 0%, #323848 100%);
+}
+
+/* Slider con relleno dinámico desde React */
+input[type="range"].native-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #2f3747;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].native-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2.5px solid var(--accent-bright);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+input[type="range"].native-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+/* Scrollbar discreta */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.24);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.38);
+}
+
+.inspector-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.inspector-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
 }

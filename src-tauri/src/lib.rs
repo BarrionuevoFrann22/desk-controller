@@ -1,12 +1,21 @@
 mod config;
 
 use config::{load_config, resolve_config_path, save_config_atomic, AppConfig, ConfigState};
+use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder,
 };
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HardwareEvent {
+    control: String,
+    raw: String,
+    value: i32,
+}
 
 #[tauri::command]
 fn get_config(state: State<'_, ConfigState>) -> Result<AppConfig, String> {
@@ -51,6 +60,22 @@ fn get_config_path(app: AppHandle) -> Result<String, String> {
     Ok(path.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+fn simulate_hardware_event(
+    app: AppHandle,
+    control: String,
+    raw: String,
+    value: i32,
+) -> Result<(), String> {
+    let payload = HardwareEvent {
+        control,
+        raw,
+        value,
+    };
+    app.emit("hardware-event", payload)
+        .map_err(|e| format!("Error al emitir evento simulado: {e}"))
+}
+
 fn show_or_recreate_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -76,7 +101,8 @@ pub fn run() {
             get_config,
             save_config,
             reset_config,
-            get_config_path
+            get_config_path,
+            simulate_hardware_event
         ])
         .setup(|app| {
             let initial_config = load_config(app.handle());
